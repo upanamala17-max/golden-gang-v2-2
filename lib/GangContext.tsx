@@ -545,12 +545,12 @@ export function GangProvider({ children }: { children: ReactNode }) {
           }
         }
 
-        // Ambil Data Transaksi & Antrean ACC (Dibatasi 100 transaksi terbaru agar bandwidth egress Supabase hemat 95%+)
+        // Ambil Data Transaksi & Antrean ACC (Dibatasi 500 transaksi terbaru = 50 halaman x 10 item agar riwayat beberapa hari lalu tetap terdeteksi)
         const { data: suTx, error: txError } = await supabase
           .from('transactions')
           .select('*')
           .order('created_at_ms', { ascending: false, nullsFirst: false })
-          .limit(100);
+          .limit(500);
         if (txError) {
           console.warn("Supabase tx fetch error:", txError);
         }
@@ -604,7 +604,7 @@ export function GangProvider({ children }: { children: ReactNode }) {
           setTransactions(mappedTx);
           if (typeof window !== 'undefined') {
             try {
-              localStorage.setItem('gang_transactions', JSON.stringify(mappedTx.slice(0, 100)));
+              localStorage.setItem('gang_transactions', JSON.stringify(mappedTx.slice(0, 500)));
             } catch (e) {}
           }
         }
@@ -944,7 +944,7 @@ export function GangProvider({ children }: { children: ReactNode }) {
       });
       if (typeof window !== 'undefined') {
         try {
-          localStorage.setItem('gang_transactions', JSON.stringify(merged.slice(0, 100)));
+          localStorage.setItem('gang_transactions', JSON.stringify(merged.slice(0, 500)));
         } catch (e) {}
       }
       return merged;
@@ -1013,7 +1013,7 @@ export function GangProvider({ children }: { children: ReactNode }) {
       });
       if (typeof window !== 'undefined') {
         try {
-          localStorage.setItem('gang_transactions', JSON.stringify(updated.slice(0, 100)));
+          localStorage.setItem('gang_transactions', JSON.stringify(updated.slice(0, 500)));
         } catch (e) {}
       }
       return updated;
@@ -1456,7 +1456,7 @@ export function GangProvider({ children }: { children: ReactNode }) {
       const updated = prev.map(t => t.id === txId ? { ...t, status: 'rejected' as const, validatedBy: rejecterName, validatedAt: new Date().toISOString() } : t);
       if (typeof window !== 'undefined') {
         try {
-          localStorage.setItem('gang_transactions', JSON.stringify(updated.slice(0, 100)));
+          localStorage.setItem('gang_transactions', JSON.stringify(updated.slice(0, 500)));
         } catch (e) {}
       }
       return updated;
@@ -2009,7 +2009,7 @@ export function GangProvider({ children }: { children: ReactNode }) {
       setTransactions(merged);
       if (typeof window !== 'undefined') {
         try {
-          localStorage.setItem('gang_transactions', JSON.stringify(merged.slice(0, 100)));
+          localStorage.setItem('gang_transactions', JSON.stringify(merged.slice(0, 500)));
         } catch (e) {}
       }
 

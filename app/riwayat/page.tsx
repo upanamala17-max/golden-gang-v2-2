@@ -35,9 +35,10 @@ export default function RiwayatPage() {
   const [isSyncingSupabase, setIsSyncingSupabase] = useState(false);
   const [syncNotice, setSyncNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   
-  // Paginasi: Maksimal 50 item per halaman
+  // Paginasi: Maksimal 10 item per halaman, maksimal 50 halaman (500 transaksi)
   const [currentPage, setCurrentPage] = useState(1);
-  const ITEMS_PER_PAGE = 50;
+  const ITEMS_PER_PAGE = 10;
+  const MAX_PAGES = 50;
 
   const getUserRole = (username?: string): 'ADMIN' | 'MEMBER' => {
     if (!username) return 'MEMBER';
@@ -328,9 +329,9 @@ export default function RiwayatPage() {
     const searchTarget = `${t.details || ''} ${typeof t.items === 'string' ? t.items : ''} ${t.user || ''} ${t.note || ''} ${t.type || ''}`.toLowerCase();
     const matchSearch = searchTarget.includes((search || '').toLowerCase());
     return matchType && matchSearch;
-  });
+  }).slice(0, ITEMS_PER_PAGE * MAX_PAGES);
 
-  // Kalkulasi data halaman aktif (maksimal 20 item per page)
+  // Kalkulasi data halaman aktif (10 item per page, maks 50 page)
   const totalItems = filteredTx.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / ITEMS_PER_PAGE));
   const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
@@ -731,7 +732,7 @@ export default function RiwayatPage() {
           </table>
         </div>
 
-        {/* Footer Paginasi (Maks 50 Transaksi Per Halaman) */}
+        {/* Footer Paginasi (Maks 10 Transaksi Per Halaman, Maks 50 Page) */}
         {totalItems > 0 && (
           <div className="p-3 sm:p-3.5 bg-[#080A0E] border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
             <div className="text-[11px] text-gray-400 flex items-center gap-1.5">
@@ -741,7 +742,7 @@ export default function RiwayatPage() {
               </span>
               <span>dari total <strong className="text-white font-mono-tech">{totalItems}</strong> transaksi</span>
               <span className="text-gray-600 hidden md:inline">•</span>
-              <span className="text-gray-500 text-[10px] hidden md:inline">Maks 50 per halaman</span>
+              <span className="text-gray-500 text-[10px] hidden md:inline">10 per halaman (maks 50 page)</span>
             </div>
 
             {totalPages > 1 && (

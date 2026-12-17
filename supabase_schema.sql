@@ -56,10 +56,10 @@ CREATE TABLE IF NOT EXISTS public.gang_stats (
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Inisialisasi kas awal (Rp 0 / Bersih)
+-- Inisialisasi kas awal (Rp 0 / Bersih) tanpa bergantung pada constraint ON CONFLICT
 INSERT INTO public.gang_stats (id, dirty_money)
-VALUES ('main', 0)
-ON CONFLICT (id) DO NOTHING;
+SELECT 'main', 0
+WHERE NOT EXISTS (SELECT 1 FROM public.gang_stats WHERE id = 'main');
 
 -- 5. Nonaktifkan RLS agar Anon API Key bebas membaca & menulis data
 ALTER TABLE public.users DISABLE ROW LEVEL SECURITY;
