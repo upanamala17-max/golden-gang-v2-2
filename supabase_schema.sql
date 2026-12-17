@@ -84,7 +84,7 @@ BEGIN
   END IF;
 END $$;
 
--- 7. Index & View Log Transaksi Terurut (Terbaru -> Terlama, sesuai tampilan Web WIB)
+-- 7. Index & View Log Transaksi Terurut (Terbaru -> Terlama, format YYYY-MM-DD WIB agar Sort Descending selalu benar)
 CREATE INDEX IF NOT EXISTS idx_transactions_created_at_ms
   ON public.transactions (created_at_ms DESC NULLS LAST);
 
@@ -96,7 +96,7 @@ SELECT
       CASE WHEN t.created_at_ms IS NOT NULL AND t.created_at_ms > 0 THEN to_timestamp(t.created_at_ms / 1000.0) END,
       t.created_at
     ) AT TIME ZONE 'Asia/Jakarta',
-    'DD Mon YYYY • HH24:MI'
+    'YYYY-MM-DD • HH24:MI'
   ) AS waktu_pencatatan_wib,
   COALESCE(
     (
@@ -132,3 +132,9 @@ ORDER BY
   COALESCE(NULLIF(t.created_at_ms, 0), (extract(epoch from t.created_at) * 1000)::bigint) DESC NULLS LAST,
   t.created_at DESC NULLS LAST,
   t.id DESC;
+
+-- 8. View Khusus Transaksi Hari Ini (Zona Waktu WIB)
+CREATE OR REPLACE VIEW public.log_transaksi_hari_ini AS
+SELECT *
+FROM public.log_transaksi_web
+WHERE left(waktu_pencatatan_wib, 10) = to_char(NOW() AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD');
