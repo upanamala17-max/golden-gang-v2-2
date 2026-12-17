@@ -83,3 +83,52 @@ BEGIN
     ALTER PUBLICATION supabase_realtime ADD TABLE public.gang_stats;
   END IF;
 END $$;
+
+-- 7. Index & View Log Transaksi Terurut (Terbaru -> Terlama, sesuai tampilan Web WIB)
+CREATE INDEX IF NOT EXISTS idx_transactions_created_at_ms
+  ON public.transactions (created_at_ms DESC NULLS LAST);
+
+CREATE OR REPLACE VIEW public.log_transaksi_web AS
+SELECT
+  t.id,
+  to_char(
+    COALESCE(
+      CASE WHEN t.created_at_ms IS NOT NULL AND t.created_at_ms > 0 THEN to_timestamp(t.created_at_ms / 1000.0) END,
+      t.created_at
+    ) AT TIME ZONE 'Asia/Jakarta',
+    'DD Mon YYYY • HH24:MI'
+  ) AS waktu_pencatatan_wib,
+  COALESCE(
+    (
+      SELECT NULLIF(u.ic_name, '')
+      FROM public.users u
+      WHERE lower(replace(u.username, '@', '')) = lower(replace(t."user", '@', ''))
+         OR lower(u.ic_name) = lower(t."user")
+      LIMIT 1
+    ),
+    replace(t."user", '@', '')
+  ) AS nama,
+  CASE t.type
+    WHEN 'SHOP_PURCHASE' THEN 'Pembelian Toko'
+    WHEN 'DEPOSIT' THEN 'Deposit Masuk'
+    WHEN 'WITHDRAW' THEN 'Withdraw Keluar'
+    ELSE t.type
+  END AS kategori_ops,
+  COALESCE(NULLIF(t.details, ''), NULLIF(t.items, ''), '-') AS barang_aset,
+  COALESCE(NULLIF(t.total_price, 0), t.amount, 0) AS total_nilai,
+  CASE
+    WHEN lower(COALESCE(t.payment_method, '')) = 'uang_merah' OR lower(COALESCE(t.asset, '')) = 'uang_merah' THEN 'Uang Merah'
+    WHEN lower(COALESCE(t.payment_method, '')) = 'uang_putih' OR lower(COALESCE(t.asset, '')) = 'uang_putih' THEN 'Uang Putih'
+    ELSE COALESCE(NULLIF(t.payment_method, ''), '-')
+  END AS jenis_uang,
+  UPPER(COALESCE(t.status, 'approved')) AS status_validasi,
+  t.note AS keterangan,
+  t.approved_by,
+  t.rejected_by,
+  t.created_at_ms,
+  t.created_at
+FROM public.transactions t
+ORDER BY
+  COALESCE(NULLIF(t.created_at_ms, 0), (extract(epoch from t.created_at) * 1000)::bigint) DESC NULLS LAST,
+  t.created_at DESC NULLS LAST,
+  t.id DESC;

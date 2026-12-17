@@ -12,6 +12,7 @@ import {
   doc, 
   setDoc, 
   getDoc,
+  getDocs,
   updateDoc,
   deleteDoc,
   onSnapshot, 
@@ -109,6 +110,7 @@ interface GangContextType {
   updateUserRole: (userId: string, role: string) => Promise<void>;
   updateDirtyMoney: (newTotal: number) => Promise<void>;
   updateWhiteMoney: (userId: string, newTotal: number) => Promise<void>;
+  syncTransactionsToSupabase: () => Promise<{ success: boolean; count: number; message: string }>;
   handleJoinGang?: (username: string) => Promise<void>;
 }
 
@@ -547,7 +549,7 @@ export function GangProvider({ children }: { children: ReactNode }) {
         const { data: suTx, error: txError } = await supabase
           .from('transactions')
           .select('*')
-          .order('created_at_ms', { ascending: false })
+          .order('created_at_ms', { ascending: false, nullsFirst: false })
           .limit(100);
         if (txError) {
           console.warn("Supabase tx fetch error:", txError);
@@ -584,10 +586,11 @@ export function GangProvider({ children }: { children: ReactNode }) {
               note: t.note || '',
               timestamp: t.created_at || new Date().toISOString(),
               createdAtMs: Number(t.created_at_ms) || (t.created_at ? new Date(t.created_at).getTime() : Date.now()),
+              validatedBy: t.approved_by || t.rejected_by,
               approvedBy: t.approved_by,
               rejectedBy: t.rejected_by,
               targetAdminId: targetAdminIdMatch || t.target_admin_id || undefined
-            };
+            } as Transaction;
           });
 
           // Urutkan transaksi dari yang paling baru
@@ -886,6 +889,33 @@ export function GangProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  // Helper normalisasi transaksi untuk tabel Supabase agar waktu, status, & urutan konsisten dengan Web
+  const toSupabaseTxRow = (
+    t: Transaction,
+    override?: Partial<{ status: string; createdAtMs: number; approvedBy: string; rejectedBy: string }>
+  ) => {
+    const txMillis = override?.createdAtMs || getTxMillis(t) || Date.now();
+    const status = override?.status || t.status || 'pending';
+    const resolvedAsset = t.asset || (t.type === 'SHOP_PURCHASE' ? 'barang' : 'uang_putih');
+    return {
+      id: t.id,
+      type: t.type,
+      user: t.user || 'member_sindikat',
+      asset: resolvedAsset,
+      items: t.items || t.details || '',
+      details: t.details || t.items || '',
+      amount: Number(t.amount) || 0,
+      total_price: Number(t.totalPrice ?? t.amount) || 0,
+      payment_method: t.paymentMethod || (resolvedAsset === 'barang' ? '' : 'uang_putih'),
+      status,
+      note: t.note || '',
+      created_at_ms: txMillis,
+      created_at: new Date(txMillis).toISOString(),
+      approved_by: override?.approvedBy ?? (status === 'approved' ? (t.validatedBy || (t as any).approvedBy || null) : null),
+      rejected_by: override?.rejectedBy ?? (status === 'rejected' ? (t.validatedBy || (t as any).rejectedBy || null) : null)
+    };
+  };
+
   // Helper Tambah Transaksi
   const addTransaction = (data: NewTransactionInput): string => {
     const newDocRef = doc(collection(db, TX_PATH));
@@ -938,20 +968,7 @@ export function GangProvider({ children }: { children: ReactNode }) {
     // Sinkronisasi transaksi ke Supabase jika aktif
     if (isSupabaseConfigured) {
       safeSupabase(
-        supabase.from('transactions').upsert({
-          id: docId,
-          type: data.type,
-          user: data.user || (dbUser?.role === 'member' ? dbUser.username : 'member_sindikat'),
-          asset: data.asset || (data.type === 'SHOP_PURCHASE' ? 'barang' : 'uang_putih'),
-          items: data.items || data.details || '',
-          details: data.details || data.items || '',
-          amount: Number(data.amount) || 0,
-          total_price: Number(data.totalPrice) || 0,
-          payment_method: data.paymentMethod || '',
-          status: data.status || 'pending',
-          note: data.note || '',
-          created_at_ms: now
-        })
+        supabase.from('transactions').upsert(toSupabaseTxRow(newTx))
       );
     }
 
@@ -1407,11 +1424,15 @@ export function GangProvider({ children }: { children: ReactNode }) {
       }).catch(() => {});
 
       if (isSupabaseConfigured) {
+        const approverName = dbUser?.icName || adminName;
         safeSupabase(
-          supabase.from('transactions').update({
-            status: 'approved',
-            created_at_ms: now
-          }).eq('id', txId)
+          supabase.from('transactions').upsert(
+            toSupabaseTxRow(tx, {
+              status: 'approved',
+              createdAtMs: now,
+              approvedBy: approverName
+            })
+          )
         );
       }
 
@@ -1429,8 +1450,10 @@ export function GangProvider({ children }: { children: ReactNode }) {
 
   const rejectTransaction = async (txId: string) => {
     const adminName = dbUser?.username || 'admin';
+    const rejecterName = dbUser?.icName || adminName;
+    const existingTx = transactions.find(t => t.id === txId);
     setTransactions(prev => {
-      const updated = prev.map(t => t.id === txId ? { ...t, status: 'rejected' as const, validatedBy: adminName, validatedAt: new Date().toISOString() } : t);
+      const updated = prev.map(t => t.id === txId ? { ...t, status: 'rejected' as const, validatedBy: rejecterName, validatedAt: new Date().toISOString() } : t);
       if (typeof window !== 'undefined') {
         try {
           localStorage.setItem('gang_transactions', JSON.stringify(updated.slice(0, 100)));
@@ -1441,16 +1464,23 @@ export function GangProvider({ children }: { children: ReactNode }) {
 
     updateDoc(doc(db, TX_PATH, txId), {
       status: 'rejected',
-      validatedBy: adminName,
+      validatedBy: rejecterName,
       validatedAt: serverTimestamp()
     }).catch(() => {});
 
     if (isSupabaseConfigured) {
       safeSupabase(
-        supabase.from('transactions').update({
-          status: 'rejected',
-          rejected_by: adminName
-        }).eq('id', txId)
+        existingTx
+          ? supabase.from('transactions').upsert(
+              toSupabaseTxRow(existingTx, {
+                status: 'rejected',
+                rejectedBy: rejecterName
+              })
+            )
+          : supabase.from('transactions').update({
+              status: 'rejected',
+              rejected_by: rejecterName
+            }).eq('id', txId)
       );
     }
 
@@ -1907,6 +1937,96 @@ export function GangProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const syncTransactionsToSupabase = async (): Promise<{ success: boolean; count: number; message: string }> => {
+    if (!isSupabaseConfigured) {
+      return {
+        success: false,
+        count: 0,
+        message: 'Supabase belum dikonfigurasi di Environment Variables (.env.local / Vercel).'
+      };
+    }
+
+    try {
+      const collected: Transaction[] = [...transactions];
+
+      if (typeof window !== 'undefined') {
+        try {
+          const savedTx = localStorage.getItem('gang_transactions');
+          if (savedTx) {
+            const parsed = JSON.parse(savedTx);
+            if (Array.isArray(parsed)) collected.push(...parsed);
+          }
+        } catch (e) {}
+      }
+
+      try {
+        const snap = await getDocs(collection(db, TX_PATH));
+        if (!snap.empty) {
+          snap.docs.forEach(d => collected.push({ id: d.id, ...d.data() } as Transaction));
+        }
+      } catch (e) {}
+
+      const byId = new Map<string, Transaction>();
+      for (const tx of collected) {
+        if (!tx || !tx.id) continue;
+        const prev = byId.get(tx.id);
+        if (!prev) {
+          byId.set(tx.id, tx);
+        } else {
+          // Prioritaskan data yang statusnya sudah approved/rejected atau waktunya lebih baru
+          const prevFinal = prev.status === 'approved' || prev.status === 'rejected';
+          const curFinal = tx.status === 'approved' || tx.status === 'rejected';
+          if ((!prevFinal && curFinal) || getTxMillis(tx) > getTxMillis(prev)) {
+            byId.set(tx.id, { ...prev, ...tx });
+          }
+        }
+      }
+
+      const merged = deduplicateTransactions(Array.from(byId.values())).sort((a, b) => {
+        const diff = getTxMillis(b) - getTxMillis(a);
+        if (diff !== 0) return diff;
+        return (b.id || '').localeCompare(a.id || '');
+      });
+
+      if (merged.length === 0) {
+        return { success: true, count: 0, message: 'Tidak ada transaksi yang perlu disinkronkan.' };
+      }
+
+      const rows = merged.map(t => toSupabaseTxRow(t));
+      const CHUNK_SIZE = 100;
+      for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
+        const chunk = rows.slice(i, i + CHUNK_SIZE);
+        const { error } = await supabase.from('transactions').upsert(chunk, { onConflict: 'id' });
+        if (error) {
+          return {
+            success: false,
+            count: i,
+            message: `Gagal sinkronisasi ke Supabase: ${error.message}`
+          };
+        }
+      }
+
+      setTransactions(merged);
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem('gang_transactions', JSON.stringify(merged.slice(0, 100)));
+        } catch (e) {}
+      }
+
+      return {
+        success: true,
+        count: rows.length,
+        message: `${rows.length} log transaksi berhasil disinkronkan & diurutkan (terbaru → terlama) ke Supabase!`
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        count: 0,
+        message: err?.message || 'Terjadi kesalahan saat sinkronisasi ke Supabase.'
+      };
+    }
+  };
+
   const activeUser = users.find(u => 
     (u.username && dbUser?.username && u.username.toLowerCase() === dbUser.username.replace('@', '').toLowerCase()) ||
     (u.id && dbUser?.id && u.id === dbUser.id)
@@ -1952,7 +2072,8 @@ export function GangProvider({ children }: { children: ReactNode }) {
         updateUserStatus,
         updateUserRole,
         updateDirtyMoney,
-        updateWhiteMoney
+        updateWhiteMoney,
+        syncTransactionsToSupabase
       }}
     >
       {children}

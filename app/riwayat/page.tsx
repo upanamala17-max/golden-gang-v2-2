@@ -19,21 +19,25 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
-  CreditCard
+  CreditCard,
+  RefreshCw,
+  AlertCircle
 } from 'lucide-react';
 import { useGang, deduplicateTransactions, getMillis, getTxMillis } from '@/lib/GangContext';
 import { formatMoney } from '@/lib/firebase';
 
 export default function RiwayatPage() {
-  const { transactions, dbUser, users } = useGang();
+  const { transactions, dbUser, users, isAdmin, syncTransactionsToSupabase } = useGang();
   const [tab, setTab] = useState<'semua' | 'saya'>('semua');
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [search, setSearch] = useState('');
   const [showCheckoutSuccessAlert, setShowCheckoutSuccessAlert] = useState(false);
+  const [isSyncingSupabase, setIsSyncingSupabase] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   
-  // Paginasi: Maksimal 10 item per halaman
+  // Paginasi: Maksimal 50 item per halaman
   const [currentPage, setCurrentPage] = useState(1);
-  const ITEMS_PER_PAGE = 10;
+  const ITEMS_PER_PAGE = 50;
 
   const getUserRole = (username?: string): 'ADMIN' | 'MEMBER' => {
     if (!username) return 'MEMBER';
@@ -403,32 +407,76 @@ export default function RiwayatPage() {
           </p>
         </div>
         
-        {/* Scope Tabs */}
-        <div className="flex bg-[#0A0C10] border border-white/10 rounded-xl p-1 shadow-inner">
-          <button 
-            type="button" 
-            onClick={() => setTab('semua')} 
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold tracking-wide transition-all ${
-              tab === 'semua' 
-                ? 'bg-amber-500 text-black shadow-glow-gold' 
-                : 'text-gray-400 hover:text-white hover:bg-white/5'
-            }`}
-          >
-            Sistem Global ({approvedTransactions.length})
-          </button>
-          <button 
-            type="button" 
-            onClick={() => setTab('saya')} 
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold tracking-wide transition-all ${
-              tab === 'saya' 
-                ? 'bg-amber-500 text-black shadow-glow-gold' 
-                : 'text-gray-400 hover:text-white hover:bg-white/5'
-            }`}
-          >
-            Transaksi Saya
-          </button>
+        {/* Scope Tabs & Admin Supabase Sync */}
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && (
+            <button
+              type="button"
+              disabled={isSyncingSupabase}
+              onClick={async () => {
+                setIsSyncingSupabase(true);
+                setSyncNotice(null);
+                try {
+                  const res = await syncTransactionsToSupabase();
+                  setSyncNotice({
+                    type: res.success ? 'success' : 'error',
+                    text: res.message
+                  });
+                  setTimeout(() => setSyncNotice(null), 6000);
+                } finally {
+                  setIsSyncingSupabase(false);
+                }
+              }}
+              className="px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-bold tracking-wide transition-all inline-flex items-center gap-1.5 disabled:opacity-50"
+              title="Sinkronkan seluruh log transaksi di Web ke Supabase (terbaru → terlama)"
+            >
+              <RefreshCw size={13} className={isSyncingSupabase ? 'animate-spin' : ''} />
+              {isSyncingSupabase ? 'Menyinkronkan...' : 'Sync ke Supabase'}
+            </button>
+          )}
+
+          <div className="flex bg-[#0A0C10] border border-white/10 rounded-xl p-1 shadow-inner">
+            <button 
+              type="button" 
+              onClick={() => setTab('semua')} 
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold tracking-wide transition-all ${
+                tab === 'semua' 
+                  ? 'bg-amber-500 text-black shadow-glow-gold' 
+                  : 'text-gray-400 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              Sistem Global ({approvedTransactions.length})
+            </button>
+            <button 
+              type="button" 
+              onClick={() => setTab('saya')} 
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold tracking-wide transition-all ${
+                tab === 'saya' 
+                  ? 'bg-amber-500 text-black shadow-glow-gold' 
+                  : 'text-gray-400 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              Transaksi Saya
+            </button>
+          </div>
         </div>
       </div>
+
+      {syncNotice && (
+        <div className={`p-3 rounded-xl text-xs font-bold flex items-center justify-between gap-2.5 border animate-in slide-in-from-top-1 duration-200 ${
+          syncNotice.type === 'success'
+            ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300'
+            : 'bg-rose-950/40 border-rose-500/40 text-rose-300'
+        }`}>
+          <div className="flex items-center gap-2">
+            {syncNotice.type === 'success' ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
+            <span>{syncNotice.text}</span>
+          </div>
+          <button type="button" onClick={() => setSyncNotice(null)} className="text-gray-400 hover:text-white">
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {/* Filter and Search Bar */}
       <div className="glass-panel rounded-xl p-3 flex flex-col md:flex-row gap-3 justify-between items-center bg-[#0B0D12]/60">
@@ -683,7 +731,7 @@ export default function RiwayatPage() {
           </table>
         </div>
 
-        {/* Footer Paginasi (Maks 10 Transaksi Per Halaman) */}
+        {/* Footer Paginasi (Maks 50 Transaksi Per Halaman) */}
         {totalItems > 0 && (
           <div className="p-3 sm:p-3.5 bg-[#080A0E] border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
             <div className="text-[11px] text-gray-400 flex items-center gap-1.5">
@@ -693,7 +741,7 @@ export default function RiwayatPage() {
               </span>
               <span>dari total <strong className="text-white font-mono-tech">{totalItems}</strong> transaksi</span>
               <span className="text-gray-600 hidden md:inline">•</span>
-              <span className="text-gray-500 text-[10px] hidden md:inline">Maks 10 per halaman</span>
+              <span className="text-gray-500 text-[10px] hidden md:inline">Maks 50 per halaman</span>
             </div>
 
             {totalPages > 1 && (
