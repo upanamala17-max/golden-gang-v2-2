@@ -138,3 +138,63 @@ CREATE OR REPLACE VIEW public.log_transaksi_hari_ini AS
 SELECT *
 FROM public.log_transaksi_web
 WHERE left(waktu_pencatatan_wib, 10) = to_char(NOW() AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD');
+
+-- 9. View Tracking Mutasi & Saldo Uang Putih (Sebelum -> Sesudah)
+CREATE OR REPLACE VIEW public.tracking_uang_putih AS
+WITH white_tx AS (
+  SELECT
+    t.id,
+    to_char(
+      COALESCE(
+        CASE WHEN t.created_at_ms IS NOT NULL AND t.created_at_ms > 0 THEN to_timestamp(t.created_at_ms / 1000.0) END,
+        t.created_at
+      ) AT TIME ZONE 'Asia/Jakarta',
+      'YYYY-MM-DD • HH24:MI'
+    ) AS waktu_wib,
+    t."user" AS pemohon,
+    t.type,
+    COALESCE(NULLIF(t.details, ''), NULLIF(t.items, ''), '-') AS barang_aset,
+    t.note,
+    CASE
+      WHEN t.type = 'WITHDRAW' THEN -COALESCE(NULLIF(t.total_price, 0), t.amount, 0)
+      ELSE COALESCE(NULLIF(t.total_price, 0), t.amount, 0)
+    END AS mutasi,
+    COALESCE(NULLIF(t.created_at_ms, 0), (extract(epoch from t.created_at) * 1000)::bigint) AS sort_ms
+  FROM public.transactions t
+  WHERE lower(COALESCE(t.status, 'approved')) = 'approved'
+    AND (
+      (t.type = 'SHOP_PURCHASE' AND lower(COALESCE(t.payment_method, '')) <> 'uang_merah' AND lower(COALESCE(t.note, '')) NOT LIKE '%merah%')
+      OR (
+        t.type IN ('DEPOSIT', 'WITHDRAW')
+        AND lower(COALESCE(t.asset, '')) <> 'barang'
+        AND lower(COALESCE(t.asset, '')) <> 'uang_merah'
+        AND lower(COALESCE(t.payment_method, '')) <> 'uang_merah'
+        AND (
+          lower(COALESCE(t.asset, '')) = 'uang_putih'
+          OR lower(COALESCE(t.payment_method, '')) = 'uang_putih'
+          OR lower(COALESCE(t.details, '')) LIKE '%uang putih%'
+          OR lower(COALESCE(t.note, '')) LIKE '%uang putih%'
+          OR lower(COALESCE(t.note, '')) LIKE '%rek:%'
+        )
+      )
+    )
+),
+cur_total AS (
+  SELECT COALESCE(SUM(white_money), 0) AS total_saat_ini
+  FROM public.users
+  WHERE role = 'admin' AND status = 'approved'
+)
+SELECT
+  w.id,
+  w.waktu_wib,
+  w.pemohon,
+  w.type AS kategori,
+  w.barang_aset,
+  w.mutasi,
+  (ct.total_saat_ini - COALESCE(SUM(w.mutasi) OVER (ORDER BY w.sort_ms DESC, w.id DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0)) - w.mutasi AS total_uang_putih_sebelum,
+  (ct.total_saat_ini - COALESCE(SUM(w.mutasi) OVER (ORDER BY w.sort_ms DESC, w.id DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0)) AS total_uang_putih_sesudah,
+  w.note AS keterangan,
+  w.sort_ms AS created_at_ms
+FROM white_tx w
+CROSS JOIN cur_total ct
+ORDER BY w.sort_ms DESC, w.id DESC;

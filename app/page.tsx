@@ -19,13 +19,22 @@ import {
 import { useGang, Item } from '@/lib/GangContext';
 import { formatMoney } from '@/lib/firebase';
 import ChangeImageModal from '@/app/components/ChangeImageModal';
+import WhiteMoneyTrackerModal from '@/app/components/WhiteMoneyTrackerModal';
 
 export default function DashboardPage() {
-  const { items, gangStats, admins, dbUser } = useGang();
+  const { items, gangStats, admins, dbUser, isAdmin } = useGang();
   const [filter, setFilter] = useState('SEMUA');
   const [search, setSearch] = useState('');
   const [showAdminVaults, setShowAdminVaults] = useState(false);
   const [selectedItemForImage, setSelectedItemForImage] = useState<Item | null>(null);
+  const [trackerOpen, setTrackerOpen] = useState(false);
+  const [trackerAdminId, setTrackerAdminId] = useState<string>('ALL');
+
+  const openTracking = (adminId = 'ALL') => {
+    if (!isAdmin) return;
+    setTrackerAdminId(adminId);
+    setTrackerOpen(true);
+  };
 
   const filteredItems = items.filter(item => {
     const matchCat = filter === 'SEMUA' || item.category === filter;
@@ -101,27 +110,62 @@ export default function DashboardPage() {
                   {formatMoney(totalWhiteMoney)}
                 </h3>
               </div>
-              <button 
-                type="button" 
-                onClick={() => setShowAdminVaults(!showAdminVaults)} 
-                className="bg-[#050608] hover:bg-black border border-white/10 hover:border-amber-500/40 text-gray-300 hover:text-white flex items-center gap-1.5 text-[11px] font-semibold px-3 py-1.5 rounded-full transition-all shadow-sm shrink-0"
-              >
-                Rekening <ChevronDown size={12} className={`transform transition-transform duration-300 ${showAdminVaults ? 'rotate-180' : ''}`} />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => openTracking('ALL')}
+                    className="bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 hover:text-amber-200 flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1.5 rounded-full transition-all shadow-sm"
+                    title="Tracking riwayat saldo Uang Putih & tiap Rekening"
+                  >
+                    <TrendingUp size={12} /> Tracking
+                  </button>
+                )}
+                <button 
+                  type="button" 
+                  onClick={() => setShowAdminVaults(!showAdminVaults)} 
+                  className="bg-[#050608] hover:bg-black border border-white/10 hover:border-amber-500/40 text-gray-300 hover:text-white flex items-center gap-1.5 text-[11px] font-semibold px-3 py-1.5 rounded-full transition-all shadow-sm"
+                >
+                  Rekening <ChevronDown size={12} className={`transform transition-transform duration-300 ${showAdminVaults ? 'rotate-180' : ''}`} />
+                </button>
+              </div>
             </div>
             
             {showAdminVaults && (
               <div className="mt-4 pt-3 border-t border-white/10 space-y-2 animate-in slide-in-from-top-2 duration-300 relative z-10 max-h-48 overflow-y-auto custom-scrollbar">
                 {(admins || []).filter(a => a && a.status === 'approved').map(acc => (
-                  <div key={acc.id} className="flex justify-between items-center bg-[#07090D] p-2.5 rounded-xl border border-white/5 hover:border-amber-500/30 transition-colors">
-                    <span className="text-gray-300 text-xs font-bold">
-                      Rekening Kas <span className="text-amber-400">{acc.icName || acc.username}</span>
-                      <span className="text-[9.5px] text-amber-500/80 ml-1.5 font-normal uppercase">
-                        (ADMIN{acc.id === dbUser?.id ? ' • AKUN SAYA' : ''})
+                  isAdmin ? (
+                    <button
+                      key={acc.id}
+                      type="button"
+                      onClick={() => openTracking(acc.id)}
+                      className="w-full flex justify-between items-center bg-[#07090D] p-2.5 rounded-xl border border-white/5 hover:border-amber-500/40 transition-colors text-left group/acc"
+                      title="Klik untuk tracking riwayat saldo rekening ini"
+                    >
+                      <span className="text-gray-300 text-xs font-bold">
+                        Rekening Kas <span className="text-amber-400">{acc.icName || acc.username}</span>
+                        <span className="text-[9.5px] text-amber-500/80 ml-1.5 font-normal uppercase">
+                          (ADMIN{acc.id === dbUser?.id ? ' • AKUN SAYA' : ''})
+                        </span>
                       </span>
-                    </span>
-                    <span className="text-white font-mono-tech font-bold text-xs">{formatMoney(acc.whiteMoney)}</span>
-                  </div>
+                      <span className="flex items-center gap-2">
+                        <span className="text-[9.5px] font-bold text-amber-400/70 opacity-0 group-hover/acc:opacity-100 transition-opacity">
+                          Tracking →
+                        </span>
+                        <span className="text-white font-mono-tech font-bold text-xs">{formatMoney(acc.whiteMoney)}</span>
+                      </span>
+                    </button>
+                  ) : (
+                    <div key={acc.id} className="flex justify-between items-center bg-[#07090D] p-2.5 rounded-xl border border-white/5">
+                      <span className="text-gray-300 text-xs font-bold">
+                        Rekening Kas <span className="text-amber-400">{acc.icName || acc.username}</span>
+                        <span className="text-[9.5px] text-amber-500/80 ml-1.5 font-normal uppercase">
+                          (ADMIN{acc.id === dbUser?.id ? ' • AKUN SAYA' : ''})
+                        </span>
+                      </span>
+                      <span className="text-white font-mono-tech font-bold text-xs">{formatMoney(acc.whiteMoney)}</span>
+                    </div>
+                  )
                 ))}
               </div>
             )}
@@ -232,6 +276,15 @@ export default function DashboardPage() {
         isOpen={!!selectedItemForImage}
         onClose={() => setSelectedItemForImage(null)}
       />
+
+      {/* Modal Tracking Saldo Uang Putih & Rekening (Khusus Admin) */}
+      {isAdmin && (
+        <WhiteMoneyTrackerModal
+          isOpen={trackerOpen}
+          onClose={() => setTrackerOpen(false)}
+          initialAdminId={trackerAdminId}
+        />
+      )}
     </div>
   );
 }

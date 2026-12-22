@@ -19,17 +19,20 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
-  CreditCard
+  CreditCard,
+  TrendingUp
 } from 'lucide-react';
 import { useGang, deduplicateTransactions, getMillis, getTxMillis } from '@/lib/GangContext';
 import { formatMoney } from '@/lib/firebase';
+import WhiteMoneyTrackerModal from '@/app/components/WhiteMoneyTrackerModal';
 
 export default function RiwayatPage() {
-  const { transactions, dbUser, users } = useGang();
+  const { transactions, dbUser, users, isAdmin } = useGang();
   const [tab, setTab] = useState<'semua' | 'saya'>('semua');
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [search, setSearch] = useState('');
   const [showCheckoutSuccessAlert, setShowCheckoutSuccessAlert] = useState(false);
+  const [showWhiteMoneyTracker, setShowWhiteMoneyTracker] = useState(false);
   
   // Paginasi: Maksimal 10 item per halaman, maksimal 50 halaman (500 transaksi)
   const [currentPage, setCurrentPage] = useState(1);
@@ -322,7 +325,8 @@ export default function RiwayatPage() {
   const filteredTx = sortedTx.filter(t => {
     if (!t) return false;
     const matchType = typeFilter === 'ALL' || t.type === typeFilter;
-    const searchTarget = `${t.details || ''} ${typeof t.items === 'string' ? t.items : ''} ${t.user || ''} ${t.note || ''} ${t.type || ''}`.toLowerCase();
+    const accName = getTxAccountName(t);
+    const searchTarget = `${t.details || ''} ${typeof t.items === 'string' ? t.items : ''} ${t.user || ''} ${getUserIcName(t.user)} ${accName} ${t.note || ''} ${t.type || ''}`.toLowerCase();
     const matchSearch = searchTarget.includes((search || '').toLowerCase());
     return matchType && matchSearch;
   }).slice(0, ITEMS_PER_PAGE * MAX_PAGES);
@@ -404,30 +408,44 @@ export default function RiwayatPage() {
           </p>
         </div>
         
-        {/* Scope Tabs */}
-        <div className="flex bg-[#0A0C10] border border-white/10 rounded-xl p-1 shadow-inner">
-          <button 
-            type="button" 
-            onClick={() => setTab('semua')} 
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold tracking-wide transition-all ${
-              tab === 'semua' 
-                ? 'bg-amber-500 text-black shadow-glow-gold' 
-                : 'text-gray-400 hover:text-white hover:bg-white/5'
-            }`}
-          >
-            Sistem Global ({approvedTransactions.length})
-          </button>
-          <button 
-            type="button" 
-            onClick={() => setTab('saya')} 
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold tracking-wide transition-all ${
-              tab === 'saya' 
-                ? 'bg-amber-500 text-black shadow-glow-gold' 
-                : 'text-gray-400 hover:text-white hover:bg-white/5'
-            }`}
-          >
-            Transaksi Saya
-          </button>
+        {/* Scope Tabs & Tracking Uang Putih (Khusus Admin) */}
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setShowWhiteMoneyTracker(true)}
+              className="px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 text-xs font-bold tracking-wide transition-all inline-flex items-center gap-1.5"
+              title="Lacak perubahan saldo Uang Putih & Rekening Admin"
+            >
+              <TrendingUp size={13} />
+              Tracking Uang Putih
+            </button>
+          )}
+
+          <div className="flex bg-[#0A0C10] border border-white/10 rounded-xl p-1 shadow-inner">
+            <button 
+              type="button" 
+              onClick={() => setTab('semua')} 
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold tracking-wide transition-all ${
+                tab === 'semua' 
+                  ? 'bg-amber-500 text-black shadow-glow-gold' 
+                  : 'text-gray-400 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              Sistem Global ({approvedTransactions.length})
+            </button>
+            <button 
+              type="button" 
+              onClick={() => setTab('saya')} 
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold tracking-wide transition-all ${
+                tab === 'saya' 
+                  ? 'bg-amber-500 text-black shadow-glow-gold' 
+                  : 'text-gray-400 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              Transaksi Saya
+            </button>
+          </div>
         </div>
       </div>
 
@@ -778,6 +796,14 @@ export default function RiwayatPage() {
           </div>
         )}
       </div>
+
+      {/* Modal Tracking Saldo Uang Putih & Rekening (Khusus Admin) */}
+      {isAdmin && (
+        <WhiteMoneyTrackerModal
+          isOpen={showWhiteMoneyTracker}
+          onClose={() => setShowWhiteMoneyTracker(false)}
+        />
+      )}
     </div>
   );
 }
